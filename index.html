@@ -1,0 +1,239 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8">
+  <title>Data Visualization Studio</title>
+  <script src="https://cdn.tailwindcss.com"></script>
+  <script src="https://cdn.jsdelivr.net/npm/chart.js"></script>
+  <script src="https://cdn.jsdelivr.net/npm/papaparse@5.4.1/papaparse.min.js"></script>
+</head>
+<body class="bg-slate-900 text-white flex h-screen overflow-hidden">
+
+  <!-- Left Sidebar GUI -->
+  <aside id="sidebar" class="w-80 bg-slate-800 p-6 space-y-4 overflow-y-auto shrink-0 transition-all duration-300">
+    <h1 class="text-xl font-bold text-indigo-400">Data Viz Studio</h1>
+
+    <div>
+      <label class="block text-sm mb-1">Upload CSV File</label>
+      <input type="file" id="csvFile" accept=".csv" class="w-full text-sm">
+    </div>
+
+    <div>
+      <label class="block text-sm mb-1">Chart Type</label>
+      <select id="chartType" class="w-full bg-slate-700 p-2 rounded">
+        <option value="bar">Bar Chart</option>
+        <option value="line">Line Chart</option>
+        <option value="pie">Pie Chart</option>
+        <option value="doughnut">Doughnut Chart</option>
+      </select>
+    </div>
+
+    <div>
+      <label class="block text-sm mb-1">X-Axis (Label)</label>
+      <select id="xAxis" class="w-full bg-slate-700 p-2 rounded"></select>
+    </div>
+
+    <div>
+      <label class="block text-sm mb-1">Y-Axis (Value)</label>
+      <select id="yAxis" class="w-full bg-slate-700 p-2 rounded"></select>
+    </div>
+
+    <!-- Particular Data Filter -->
+    <div>
+      <label class="block text-sm mb-1">Filter Particular Data (X-Axis)</label>
+      <div class="flex gap-2">
+        <input type="text" id="filterInput" placeholder="e.g. Jan, Feb" class="w-full bg-slate-700 p-2 rounded text-sm outline-none focus:ring-2 focus:ring-indigo-500">
+        <button id="clearFilterBtn" class="bg-slate-600 hover:bg-slate-500 px-3 rounded text-xs">Clear</button>
+      </div>
+      <p class="text-xs text-slate-400 mt-1">ஒன்றுக்கு மேற்பட்டவற்றைப் பார்க்க comma (,) போட்டு டைப் செய்யவும்.</p>
+    </div>
+
+    <button id="downloadBtn" class="w-full bg-indigo-600 hover:bg-indigo-500 p-2 rounded font-medium">
+      Download PNG
+    </button>
+  </aside>
+
+  <!-- Main Chart Area -->
+  <main id="mainArea" class="flex-1 p-6 flex flex-col min-w-0">
+    <!-- Summary Stats -->
+    <div id="stats" class="grid grid-cols-4 gap-4 mb-6 shrink-0">
+      <div class="bg-slate-800 p-4 rounded">Total: <span id="statTotal" class="font-bold text-indigo-400">-</span></div>
+      <div class="bg-slate-800 p-4 rounded">Average: <span id="statAvg" class="font-bold text-emerald-400">-</span></div>
+      <div class="bg-slate-800 p-4 rounded">Min: <span id="statMin" class="font-bold text-cyan-400">-</span></div>
+      <div class="bg-slate-800 p-4 rounded">Max: <span id="statMax" class="font-bold text-amber-400">-</span></div>
+    </div>
+
+    <!-- Chart Card with Minimize / Maximize -->
+    <div id="chartCard" class="flex-1 bg-slate-800 rounded flex flex-col overflow-hidden transition-all duration-300">
+      <div class="flex items-center justify-between px-4 py-3 border-b border-slate-700">
+        <span class="font-semibold text-sm text-slate-200">Chart View</span>
+        <div class="flex gap-2">
+          <button id="minimizeBtn" class="bg-slate-700 hover:bg-slate-600 px-3 py-1 rounded text-xs font-medium">
+            − Minimize
+          </button>
+          <button id="maximizeBtn" class="bg-slate-700 hover:bg-slate-600 px-3 py-1 rounded text-xs font-medium">
+            □ Maximize
+          </button>
+        </div>
+      </div>
+
+      <div id="chartBody" class="flex-1 p-4 relative min-h-0">
+        <canvas id="myChart"></canvas>
+      </div>
+    </div>
+  </main>
+
+  <script>
+    let rawData = [];
+    let chartInstance = null;
+    let isMinimized = false;
+    let isMaximized = false;
+
+    // 1. CSV File Upload
+    document.getElementById('csvFile').addEventListener('change', (e) => {
+      const file = e.target.files[0];
+      if (!file) return;
+
+      Papa.parse(file, {
+        header: true,
+        dynamicTyping: true,
+        skipEmptyLines: true,
+        complete: (results) => {
+          rawData = results.data;
+          populateDropdowns(Object.keys(rawData[0]));
+          renderChart();
+        }
+      });
+    });
+
+    // 2. Populate Axis Dropdowns
+    function populateDropdowns(columns) {
+      const xSelect = document.getElementById('xAxis');
+      const ySelect = document.getElementById('yAxis');
+      xSelect.innerHTML = '';
+      ySelect.innerHTML = '';
+
+      columns.forEach((col, index) => {
+        xSelect.add(new Option(col, col, index === 0, index === 0));
+        ySelect.add(new Option(col, col, index === 1, index === 1));
+      });
+    }
+
+    // 3. Render Chart & Filtered Stats
+    function renderChart() {
+      if (!rawData.length) return;
+      const xCol = document.getElementById('xAxis').value;
+      const yCol = document.getElementById('yAxis').value;
+      const type = document.getElementById('chartType').value;
+      const filterText = document.getElementById('filterInput').value.trim().toLowerCase();
+
+      // Particular data filter (supports comma-separated search)
+      let filteredData = rawData;
+      if (filterText) {
+        const keywords = filterText.split(',').map(k => k.trim()).filter(Boolean);
+        filteredData = rawData.filter(row => {
+          const cellValue = String(row[xCol] ?? '').toLowerCase();
+          return keywords.some(key => cellValue.includes(key));
+        });
+      }
+
+      const labels = filteredData.map(row => row[xCol]);
+      const values = filteredData.map(row => Number(row[yCol]) || 0);
+
+      // Update Summary Stats
+      if (values.length > 0) {
+        const total = values.reduce((a, b) => a + b, 0);
+        document.getElementById('statTotal').innerText = total.toFixed(2);
+        document.getElementById('statAvg').innerText = (total / values.length).toFixed(2);
+        document.getElementById('statMin').innerText = Math.min(...values).toFixed(2);
+        document.getElementById('statMax').innerText = Math.max(...values).toFixed(2);
+      } else {
+        ['statTotal', 'statAvg', 'statMin', 'statMax'].forEach(id => {
+          document.getElementById(id).innerText = '0.00';
+        });
+      }
+
+      if (chartInstance) chartInstance.destroy();
+
+      const ctx = document.getElementById('myChart').getContext('2d');
+      chartInstance = new Chart(ctx, {
+        type: type,
+        data: {
+          labels: labels,
+          datasets: [{
+            label: yCol,
+            data: values,
+            backgroundColor: 'rgba(99, 102, 241, 0.7)',
+            borderColor: 'rgba(99, 102, 241, 1)',
+            borderWidth: 2
+          }]
+        },
+        options: { responsive: true, maintainAspectRatio: false }
+      });
+    }
+
+    // 4. Filter & Control Events
+    ['chartType', 'xAxis', 'yAxis'].forEach(id => {
+      document.getElementById(id).addEventListener('change', renderChart);
+    });
+
+    document.getElementById('filterInput').addEventListener('input', renderChart);
+    document.getElementById('clearFilterBtn').addEventListener('click', () => {
+      document.getElementById('filterInput').value = '';
+      renderChart();
+    });
+
+    // 5. Minimize / Expand Option
+    const minimizeBtn = document.getElementById('minimizeBtn');
+    const chartBody = document.getElementById('chartBody');
+    const chartCard = document.getElementById('chartCard');
+
+    minimizeBtn.addEventListener('click', () => {
+      isMinimized = !isMinimized;
+      if (isMinimized) {
+        chartBody.classList.add('hidden');
+        chartCard.classList.remove('flex-1');
+        minimizeBtn.innerText = '+ Expand';
+      } else {
+        chartBody.classList.remove('hidden');
+        chartCard.classList.add('flex-1');
+        minimizeBtn.innerText = '− Minimize';
+        if (chartInstance) chartInstance.resize();
+      }
+    });
+
+    // 6. Maximize / Restore Option
+    const maximizeBtn = document.getElementById('maximizeBtn');
+    const sidebar = document.getElementById('sidebar');
+    const stats = document.getElementById('stats');
+
+    maximizeBtn.addEventListener('click', () => {
+      isMaximized = !isMaximized;
+      if (isMaximized) {
+        sidebar.classList.add('hidden');
+        stats.classList.add('hidden');
+        // Ensure chart is expanded if it was minimized
+        isMinimized = false;
+        chartBody.classList.remove('hidden');
+        chartCard.classList.add('flex-1');
+        minimizeBtn.innerText = '− Minimize';
+        maximizeBtn.innerText = '❐ Restore';
+      } else {
+        sidebar.classList.remove('hidden');
+        stats.classList.remove('hidden');
+        maximizeBtn.innerText = '□ Maximize';
+      }
+      if (chartInstance) setTimeout(() => chartInstance.resize(), 100);
+    });
+
+    // 7. Download PNG
+    document.getElementById('downloadBtn').addEventListener('click', () => {
+      if (!chartInstance) return;
+      const link = document.createElement('a');
+      link.download = 'chart.png';
+      link.href = chartInstance.toBase64Image();
+      link.click();
+    });
+  </script>
+</body>
+</html>
